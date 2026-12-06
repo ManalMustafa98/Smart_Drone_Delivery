@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from random import Random
 
 from environment.grid import Cell, CityGrid
@@ -67,6 +68,7 @@ def genetic_search(
     rng = Random(seed)
     population: list[RoutePlan] = []
     battery_error: NoSafeRouteError | None = None
+    evaluations = 0
     for _ in range(population_size * 5):
         path = randomized_breadth_first_search(
             city, start, goal, blocked_cells, rng, weather, wind_speed_kmh,
@@ -74,6 +76,7 @@ def genetic_search(
         )
         if rng.random() < 0.3:
             path = add_small_detour(city, path, blocked_cells, rng)
+        evaluations += 1
         try:
             route = evaluate_route(
                 city, path, start, goal,
@@ -115,6 +118,7 @@ def genetic_search(
                 )
             if rng.random() < 0.2:
                 child_path = add_small_detour(city, child_path, blocked_cells, rng)
+            evaluations += 1
             try:
                 child = evaluate_route(
                     city, child_path, start, goal,
@@ -138,4 +142,5 @@ def genetic_search(
         if _fitness(generation_best) < _fitness(best_route):
             best_route = generation_best
 
-    return best_route
+    # Search effort: how many candidate routes were scored.
+    return replace(best_route, expanded_nodes=evaluations)

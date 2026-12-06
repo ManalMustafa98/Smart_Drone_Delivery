@@ -1,5 +1,7 @@
 # Smart Drone Delivery Planner
 
+Developed by **Qumail AunAli**, **Kiran Zehra** and **Manal Mustafa**.
+
 A resizable Pygame dashboard for planning and simulating one delivery across a
 2D neighborhood grid. A* Search, Genetic Algorithm, and Simulated Annealing
 can all plan routes and run in the simulator. Compare All flies a complete
@@ -49,37 +51,75 @@ python -m unittest discover -s tests -v
    use that planner for the simulated delivery. **Compare All** runs A*, GA,
    and SA one after another, returning the drone to its depot between runs.
    The header shows which algorithm is currently flying.
-2. Set pickup and drop-off on valid cells on the map.
+2. Set pickup and drop-off on valid cells on the map. Optionally press
+   **Shuffle map** for a new random city: buildings and the no-fly zone move,
+   the roads (where birds and drones fly) stay fixed, and every layout keeps
+   all open cells reachable. Each layout has a number shown above the map;
+   **Reset all** restores the original city.
 3. Configure package weight, battery, weather, wind, birds, and other drones.
 4. Start the simulation. The drone departs from the map corner at grid cell
    `(0, 0)`, flies to pickup without the package, collects it, then flies to
    drop-off.
-5. Pause, resume, or reset the simulation from the left settings panel. Reset Simulation
-   keeps the selected settings and locations; Reset settings also clears them.
+5. Pause, resume, or reset the simulation from the Run step. Reset run keeps
+   the selected settings and locations; Reset all also clears them.
 
 The genetic planner uses a population of 20 routes for 25 generations. The
 annealing planner tries 250 route changes while cooling its acceptance rate.
 Both use a fixed default random seed so the same settings produce repeatable
 results.
 
-The single-page dashboard keeps settings on the left, the large top-down
-16-by-14 city grid in the center, and an algorithm comparison table on the
-right. The table compares estimated distance, route cost, battery use, and
-whether a route was found; during Compare All, it updates those values with
-measured results after each flight. Dynamic conditions may change the route
-during an animated flight. The grid fills its map viewport without a separate legend.
-Hover over a cell to see its type and estimated step cost; cells on the active
+The single-page dashboard uses a semi-dark theme with one colour per
+algorithm (A* blue, GA orange, SA aqua), used for routes, table columns and
+charts alike. It has three areas:
+
+- **Mission setup (left):** five numbered steps covering algorithm (with a
+  short explanation and its parameters), pickup and drop-off, weather and wind,
+  dynamic obstacles, and run controls.
+- **City map (centre):** square top-down grid with a legend and a status bar.
+  A* shades the cells it expanded, obstacle safety buffers are tinted, the
+  flown route is solid and the planned remainder dashed. After Compare All the
+  three routes stay on the map side by side.
+- **Analytics (right):** live mission telemetry (battery against the 15%
+  reserve, sim time, distance, route cost, replans), a comparison table of
+  route cost, distance, battery used, flight time, planning time, search
+  effort and replans (planned estimates first, measured values after each
+  flight, best value starred), bar charts of route cost and planning time, and
+  automatically generated key findings.
+
+### Explain A*
+
+Press **Explain A*** above the map (after setting a pickup) to replay the A*
+search step by step and see *why* each cell was chosen:
+
+- The map shows expanded (closed) cells filled, the open list outlined with
+  each cell's `f` value, small arrows pointing to each cell's parent, the cell
+  chosen at this step highlighted, and the neighbours it just added or improved.
+- The right panel explains the decision: the chosen cell's `g`, `h` and `f`,
+  how `g` was built (parent's `g` + step cost), that it had the lowest `f` in
+  the open list (ties go to the smallest column, row), the neighbours updated,
+  and the full open list A* chose from.
+- Switch between leg 1 (depot → pickup) and leg 2 (pickup → drop-off). Use the
+  buttons, the seek bar, or ← → / Space / Home / End; Esc exits. A running
+  delivery is paused while explaining. Moving birds and drones are not part of
+  the replay.
+- Changing weather, wind, weight, battery or the map re-runs the search.
+
+Hover any cell searched by A* (in the replay, or during an A* flight) to see
+its `g + h = f` and which cell it was reached from.
+
+Search effort counts nodes expanded by A*, or candidate routes scored by GA
+and SA. Dynamic conditions may change the route during an animated flight.
+Hover over a cell to see its type and average step cost; cells on the active
 route also show that route step's cost. Search, collision buffers, and movement
 use grid coordinates. Buildings and no-fly zones are impassable. Birds and
 other drones follow deterministic grid tracks. A one-cell Manhattan safety
 buffer is kept around each enabled moving obstacle. When the next move becomes
 unsafe or weather/wind settings change, the selected planner searches again;
 the drone waits safely if blocked and aborts if no route becomes available
-within two simulated minutes. Right-drag over the map to rotate the overhead
-view; location selection continues to use the grid.
+within two simulated minutes.
 
-The settings panel uses compact paired controls so mission setup and the
-simulation buttons fit without scrolling at a 768-pixel desktop height.
+The interface is designed for 1920×1080 and scales its fonts and spacing for
+smaller windows; the setup panel scrolls with the mouse wheel if it does not fit.
 
 ## Simplified planning assumptions
 

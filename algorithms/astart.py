@@ -1,7 +1,14 @@
-"""A straightforward A* search for safe grid routes."""
+"""A straightforward A* search for safe grid routes.
+
+Every search also records a step-by-step trace (``AStarTrace``) so the
+dashboard can replay *why* each cell was chosen: at every step A* expands the
+cell with the lowest f = g + h in the open list, breaking ties by the smaller
+(column, row), exactly as the priority queue below does.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from heapq import heappop, heappush
 from math import inf
 
@@ -10,6 +17,37 @@ from environment.grid import Cell, CityGrid
 from .routes import NoSafeRouteError, RoutePlan
 
 AStarRoute = RoutePlan
+
+
+@dataclass(frozen=True)
+class NodeRecord:
+    """The values A* holds for one cell at one moment of the search."""
+
+    cell: Cell
+    g: float
+    h: float
+    f: float
+    parent: Cell | None
+
+
+@dataclass(frozen=True)
+class SearchStep:
+    """One decision: the cell taken from the open list, and the neighbour
+    records it added or improved (``improved`` marks cells already seen)."""
+
+    node: NodeRecord
+    updates: tuple[NodeRecord, ...]
+    improved: tuple[bool, ...]
+    is_goal: bool = False
+
+
+@dataclass(frozen=True)
+class AStarTrace:
+    start: Cell
+    goal: Cell
+    start_node: NodeRecord
+    steps: tuple[SearchStep, ...]
+    step_lower_bound: float
 
 
 def astar_search(
@@ -44,19 +82,32 @@ def astar_search(
     except ValueError as error:
         raise NoSafeRouteError(str(error)) from error
 
-    # Manhattan distance is scaled by the minimum possible step cost.
+    def heuristic(cell: Cell) -> float:
+        # Manhattan distance scaled by the cheapest possible step, so h never
+        # overestimates the remaining cost (admissible).
+        return (abs(cell[0] - goal[0]) + abs(cell[1] - goal[1])) * step_lower_bound
+
     g = 0.0
-    h = (abs(start[0] - goal[0]) + abs(start[1] - goal[1])) * step_lower_bound
+    h = heuristic(start)
     f = g + h
     open_list: list[tuple[float, Cell]] = [(f, start)]
     parent: dict[Cell, Cell] = {}
     g_score: dict[Cell, float] = {start: g}
+    h_score: dict[Cell, float] = {start: h}
     energy_used: dict[Cell, float] = {start: 0.0}
     distance: dict[Cell, float] = {start: 0.0}
     travel_time: dict[Cell, float] = {start: 0.0}
     closed_set: set[Cell] = set()
+    explored_order: list[Cell] = []
+    steps: list[SearchStep] = []
     expanded_nodes = 0
     battery_limited = False
+
+    def record(cell: Cell) -> NodeRecord:
+        return NodeRecord(
+            cell, g_score[cell], h_score[cell],
+            g_score[cell] + h_score[cell], parent.get(cell),
+        )
 
     while open_list:
         _, current = heappop(open_list)
@@ -64,11 +115,16 @@ def astar_search(
             continue
 
         if current == goal:
+            steps.append(SearchStep(record(goal), (), (), is_goal=True))
             path = [current]
             while current in parent:
                 current = parent[current]
                 path.append(current)
             path.reverse()
+            trace = AStarTrace(
+                start, goal, NodeRecord(start, 0.0, heuristic(start), heuristic(start), None),
+                tuple(steps), step_lower_bound,
+            )
             return AStarRoute(
                 tuple(path),
                 g_score[goal],
@@ -76,10 +132,16 @@ def astar_search(
                 travel_time[goal],
                 energy_used[goal],
                 expanded_nodes,
+                tuple(explored_order),
+                trace,
             )
 
+        current_record = record(current)
         closed_set.add(current)
+        explored_order.append(current)
         expanded_nodes += 1
+        updates: list[NodeRecord] = []
+        improved: list[bool] = []
         col, row = current
         neighbors = (
             (col + 1, row),
@@ -115,20 +177,52 @@ def astar_search(
             if g >= g_score.get(neighbor, inf):
                 continue
 
+            already_seen = neighbor in g_score
             parent[neighbor] = current
             g_score[neighbor] = g
+            h_score[neighbor] = heuristic(neighbor)
             energy_used[neighbor] = next_energy
             distance[neighbor] = distance[current] + step.distance_meters
             travel_time[neighbor] = travel_time[current] + step.duration_seconds
 
-            h = (
-                abs(neighbor[0] - goal[0]) + abs(neighbor[1] - goal[1])
-            ) * step_lower_bound
-            f = g + h
+            f = g + h_score[neighbor]
             heappush(open_list, (f, neighbor))
+            updates.append(record(neighbor))
+            improved.append(already_seen)
+
+        steps.append(SearchStep(current_record, tuple(updates), tuple(improved)))
 
     if battery_limited:
         reason = "No safe route fits the available battery while retaining the safety reserve."
     else:
         reason = "No safe route is available around buildings, no-fly zones, and obstacles."
     raise NoSafeRouteError(reason)
+
+
+@dataclass
+class ReplayState:
+    """What the search looked like at one step of the replay."""
+
+    step: SearchStep
+    closed: dict[Cell, NodeRecord]
+    open: dict[Cell, NodeRecord]
+    candidates: list[NodeRecord]
+
+
+def replay_state(trace: AStarTrace, index: int) -> ReplayState:
+    """Rebuild the open and closed lists just before step ``index`` is taken.
+
+    ``candidates`` is the open list sorted the way the priority queue orders
+    it (lowest f, then smallest cell), so ``candidates[0]`` is the cell A*
+    expands at this step.
+    """
+    index = max(0, min(index, len(trace.steps) - 1))
+    discovered: dict[Cell, NodeRecord] = {trace.start: trace.start_node}
+    closed: dict[Cell, NodeRecord] = {}
+    for past in trace.steps[:index]:
+        closed[past.node.cell] = past.node
+        for update in past.updates:
+            discovered[update.cell] = update
+    open_nodes = {cell: node for cell, node in discovered.items() if cell not in closed}
+    candidates = sorted(open_nodes.values(), key=lambda node: (node.f, node.cell))
+    return ReplayState(trace.steps[index], closed, open_nodes, candidates)

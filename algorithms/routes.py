@@ -22,6 +22,9 @@ class RoutePlan:
     duration_seconds: float
     energy_percent: float
     expanded_nodes: int = 0
+    explored: tuple[Cell, ...] = ()
+    # Step-by-step A* search record (algorithms.astart.AStarTrace); None for GA/SA.
+    trace: object | None = None
 
 
 def _validate_request(

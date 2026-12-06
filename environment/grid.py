@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import cos, floor, radians, sin
+from random import Random
 from typing import TypeAlias
 
 Cell: TypeAlias = tuple[int, int]
@@ -44,11 +45,32 @@ class RestrictedZone:
 
 
 class CityGrid:
-    """A static neighborhood grid with open roads and selectable public cells."""
+    """A neighborhood grid with open roads and selectable public cells.
 
-    def __init__(self) -> None:
+    With no seed the original hand-made layout is used. With a seed, the
+    buildings and the no-fly zone are placed at random inside the city blocks
+    between the (fixed) roads; every layout keeps all open cells connected.
+    """
+
+    def __init__(self, seed: int | None = None) -> None:
         self.columns = 16
         self.rows = 14
+        self.seed = seed
+        self.road_rows = frozenset((4, 9))
+        self.road_columns = frozenset((5, 10))
+        if seed is not None:
+            layout = _random_layout(self, Random(seed))
+            if layout is not None:
+                self.buildings, self.restricted_zones = layout
+                self.trees: tuple[Cell, ...] = ()
+                self.green_spaces = frozenset()
+                self._index_cells()
+                return
+            self.seed = None  # Fall back to the original layout.
+        self._default_layout()
+        self._index_cells()
+
+    def _default_layout(self) -> None:
         self.buildings = (
             Building(1, 0, 2, 2, 49, (166, 174, 169), "home"),
             Building(6, 0, 2, 2, 78, (160, 173, 179)),
@@ -74,8 +96,8 @@ class CityGrid:
             self.trees
             + ((1, 3), (2, 6), (4, 8), (7, 3), (11, 8), (14, 8), (2, 11), (14, 12))
         )
-        self.road_rows = frozenset((4, 9))
-        self.road_columns = frozenset((5, 10))
+
+    def _index_cells(self) -> None:
         self._building_cells = set().union(*(building.cells() for building in self.buildings))
         self._restricted_cells = set().union(
             *(zone.cells() for zone in self.restricted_zones)
@@ -110,6 +132,97 @@ class CityGrid:
         if self.is_restricted(cell):
             return "That cell is inside a no-fly zone. Choose another location."
         return None
+
+
+DEPOT_CELL: Cell = (0, 0)
+_BLOCK_COLUMNS = ((0, 4), (6, 9), (11, 15))
+_BLOCK_ROWS = ((0, 3), (5, 8), (10, 13))
+_BUILDING_COLOR = (160, 170, 172)
+
+
+def _random_layout(
+    city: CityGrid, rng: Random, attempts: int = 300,
+) -> tuple[tuple[Building, ...], tuple[RestrictedZone, ...]] | None:
+    """Place buildings and one no-fly zone at random inside the city blocks.
+
+    Buildings keep a one-cell gap from each other so streets between them stay
+    open, the depot cell stays free, and the layout is only accepted when
+    every open cell can be reached from the depot.
+    """
+    blocks = [
+        (col_range, row_range)
+        for row_range in _BLOCK_ROWS
+        for col_range in _BLOCK_COLUMNS
+    ]
+    for _ in range(attempts):
+        occupied: set[Cell] = set()
+        buildings: list[Building] = []
+
+        def fits(col: int, row: int, width: int, depth: int, bounds) -> bool:
+            (c0, c1), (r0, r1) = bounds
+            if col < c0 or row < r0 or col + width - 1 > c1 or row + depth - 1 > r1:
+                return False
+            footprint = {
+                (c, r) for c in range(col, col + width) for r in range(row, row + depth)
+            }
+            if DEPOT_CELL in footprint:
+                return False
+            halo = {
+                (c + dc, r + dr) for c, r in footprint
+                for dc in (-1, 0, 1) for dr in (-1, 0, 1)
+            }
+            return not (halo & occupied)
+
+        def place(bounds, width: int, depth: int) -> tuple[int, int] | None:
+            (c0, c1), (r0, r1) = bounds
+            options = [
+                (col, row)
+                for col in range(c0, c1 + 1) for row in range(r0, r1 + 1)
+                if fits(col, row, width, depth, bounds)
+            ]
+            return rng.choice(options) if options else None
+
+        zone_block = rng.choice(blocks)
+        zone_spot = place(zone_block, 2, 2)
+        if zone_spot is None:
+            continue
+        zone = RestrictedZone(zone_spot[0], zone_spot[1], 2, 2)
+        occupied |= zone.cells()
+
+        for bounds in blocks:
+            for _ in range(rng.choice((1, 2, 2, 3))):
+                (c0, c1), (r0, r1) = bounds
+                width = rng.randint(1, min(3, c1 - c0 + 1))
+                depth = rng.randint(1, min(3, r1 - r0 + 1))
+                spot = place(bounds, width, depth)
+                if spot is None:
+                    continue
+                area = width * depth
+                kind = "house" if area == 1 else "warehouse" if area >= 6 else rng.choice(("office", "home"))
+                building = Building(
+                    spot[0], spot[1], width, depth, rng.randint(25, 80), _BUILDING_COLOR, kind,
+                )
+                buildings.append(building)
+                occupied |= building.cells()
+
+        if len(buildings) < 8:
+            continue
+        blocked = occupied
+        open_cells = {
+            (c, r) for c in range(city.columns) for r in range(city.rows)
+            if (c, r) not in blocked
+        }
+        reached = {DEPOT_CELL}
+        frontier = [DEPOT_CELL]
+        while frontier:
+            col, row = frontier.pop()
+            for neighbor in ((col + 1, row), (col - 1, row), (col, row + 1), (col, row - 1)):
+                if neighbor in open_cells and neighbor not in reached:
+                    reached.add(neighbor)
+                    frontier.append(neighbor)
+        if reached == open_cells:
+            return tuple(buildings), (zone,)
+    return None
 
 
 def project_grid_cell(

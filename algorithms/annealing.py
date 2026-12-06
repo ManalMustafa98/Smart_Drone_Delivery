@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from math import exp
 from random import Random
 
@@ -42,6 +43,7 @@ def simulated_annealing_search(
     rng = Random(seed)
     current: RoutePlan | None = None
     battery_error: NoSafeRouteError | None = None
+    evaluations = 0
     for _ in range(25):
         path = randomized_breadth_first_search(
             city, start, goal, blocked_cells, rng, weather, wind_speed_kmh,
@@ -49,6 +51,7 @@ def simulated_annealing_search(
         )
         if rng.random() < 0.3:
             path = add_small_detour(city, path, blocked_cells, rng)
+        evaluations += 1
         try:
             current = evaluate_route(
                 city, path, start, goal,
@@ -84,6 +87,7 @@ def simulated_annealing_search(
         if candidate_path == current.path:
             continue
 
+        evaluations += 1
         try:
             candidate = evaluate_route(
                 city, candidate_path, start, goal,
@@ -104,4 +108,5 @@ def simulated_annealing_search(
         if _fitness(candidate) < _fitness(best):
             best = candidate
 
-    return best
+    # Search effort: how many candidate routes were scored.
+    return replace(best, expanded_nodes=evaluations)

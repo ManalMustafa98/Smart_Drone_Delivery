@@ -45,6 +45,7 @@ class MissionResult:
     replanning_count: int
     collisions: int
     delivery_success: bool
+    search_effort: int = 0
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,10 @@ class PlannerComparison:
     battery_used_percent: float | None
     duration_seconds: float | None
     error: str | None = None
+    planning_seconds: float | None = None
+    search_effort: int | None = None
+    replans: int | None = None
+    measured: bool = False
 
 
 class MissionSimulator:
@@ -87,6 +92,9 @@ class MissionSimulator:
         self.replanning_count = 0
         self.collisions = 0
         self.planner_time_seconds = 0.0
+        self.search_effort = 0
+        self.explored_cells: tuple[Cell, ...] = ()
+        self.search_trace = None
         self.planner_comparisons: dict[str, PlannerComparison] = {}
         self._waiting_seconds = 0.0
         self._retry_seconds = 0.0
@@ -131,6 +139,7 @@ class MissionSimulator:
             replanning_count=self.replanning_count,
             collisions=self.collisions,
             delivery_success=self.status == "delivered",
+            search_effort=self.search_effort,
         )
 
     def start(
@@ -169,7 +178,13 @@ class MissionSimulator:
             return False, f"Unknown route planner: {params.algorithm}."
 
         battery_budget = params.battery_capacity_percent - BATTERY_RESERVE_PERCENT
-        for algorithm in planner_names:
+        selected_planner = (
+            "A* Search" if params.algorithm == "Compare All" else params.algorithm
+        )
+        # Check, before take-off, that the selected planner can reach the
+        # pickup and then the drop-off. Only the planner that will fly is run.
+        for algorithm in (selected_planner,):
+            planning_started = perf_counter()
             try:
                 outbound = self._search(
                     self.start_cell, pickup, params, battery_budget, set(),
@@ -190,11 +205,10 @@ class MissionSimulator:
                     outbound.route_cost + inbound.route_cost,
                     outbound.energy_percent + inbound.energy_percent,
                     outbound.duration_seconds + inbound.duration_seconds,
+                    planning_seconds=perf_counter() - planning_started,
+                    search_effort=outbound.expanded_nodes + inbound.expanded_nodes,
                 )
 
-        selected_planner = (
-            "A* Search" if params.algorithm == "Compare All" else params.algorithm
-        )
         selected_comparison = self.planner_comparisons[selected_planner]
         if selected_comparison.error is not None:
             return False, selected_comparison.error
@@ -290,9 +304,8 @@ class MissionSimulator:
             self._last_edge_target = target
             if self._edge_is_unsafe(target, self.edge_cost.duration_seconds):
                 self.edge_cost = None
+                # Replan; the drone only waits if no route is safe right now.
                 self._replan("A moving obstacle entered the route's safety buffer")
-                if self.status == "running":
-                    self._wait("Waiting for a safe gap around moving obstacles.")
                 return
 
         remaining = self.edge_cost.duration_seconds - self._edge_elapsed
@@ -360,6 +373,9 @@ class MissionSimulator:
             self.current_cell, target, params,
             remaining_energy, blocked,
         )
+        self.search_effort += route.expanded_nodes
+        self.explored_cells = route.explored
+        self.search_trace = route.trace
         return route.path
 
     def _search(
@@ -426,13 +442,33 @@ class MissionSimulator:
                 return True
         return False
 
+    def _first_edge_is_safe(self, path: tuple[Cell, ...]) -> bool:
+        """True when the drone can start flying the route's first step now."""
+        if len(path) < 2:
+            return True
+        cost = movement_cost(
+            self.current_cell, path[1], self.params.weather,
+            self.params.wind_speed_kmh, self.params.wind_direction,
+            self.params.package_weight_kg if self.carries_parcel else 0.0,
+        )
+        return not self._edge_is_unsafe(path[1], cost.duration_seconds)
+
     def _replan(self, reason: str) -> None:
-        self.replanning_count += 1
+        """Plan a new route and switch to it if it is safe to start now.
+
+        The replanning count only grows when the drone actually adopts a new
+        route; failed attempts while waiting are not counted.
+        """
         try:
-            self.path = self._plan_current_leg(self.params)
+            new_path = self._plan_current_leg(self.params)
         except NoSafeRouteError as error:
             self._wait(f"{reason}; no safe route now. {error}")
             return
+        if not self._first_edge_is_safe(new_path):
+            self._wait("Waiting for a safe gap around moving obstacles.")
+            return
+        self.replanning_count += 1
+        self.path = new_path
         self.path_index = 0
         self.edge_progress = 0.0
         self.edge_cost = None

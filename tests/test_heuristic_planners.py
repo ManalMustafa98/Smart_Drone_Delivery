@@ -1,7 +1,7 @@
 import unittest
 
 from algorithms.annealing import simulated_annealing_search
-from algorithms.astart import astar_search
+from algorithms.astart import astar_search, replay_state
 from algorithms.genetic import genetic_search
 from algorithms.routes import NoSafeRouteError
 from environment.constraints import movement_cost
@@ -52,6 +52,44 @@ class HeuristicPlannerTests(unittest.TestCase):
                     for first, second in zip(route.path, route.path[1:])
                 )
                 self.assertAlmostEqual(route.route_cost, measured_cost)
+
+    def test_planners_report_search_effort_and_astar_explored_cells(self):
+        astar = astar_search(self.city, (0, 0), (13, 0))
+        self.assertEqual(len(astar.explored), astar.expanded_nodes)
+        self.assertEqual(len(set(astar.explored)), len(astar.explored))
+        self.assertIn((0, 0), astar.explored)
+        for planner in self.planners:
+            with self.subTest(planner=planner.__name__):
+                route = planner(self.city, (0, 0), (13, 0))
+                self.assertGreater(route.expanded_nodes, 0)
+                self.assertEqual(route.explored, ())
+                self.assertGreaterEqual(route.route_cost, astar.route_cost - 1e-9)
+
+    def test_astar_trace_replays_each_decision_in_priority_order(self):
+        for seed in (None, 1234, 5555):
+            city = CityGrid(seed)
+            goal = max(
+                ((col, row) for col in range(city.columns) for row in range(city.rows)
+                 if city.is_walkable((col, row)) and city.location_error((col, row)) is None),
+                key=lambda cell: cell[0] + cell[1],
+            )
+            route = astar_search(
+                city, (0, 0), goal, weather="Light Rain", wind_speed_kmh=30,
+                wind_direction="East", package_weight_kg=3.0,
+            )
+            trace = route.trace
+            with self.subTest(seed=seed):
+                self.assertEqual(trace.steps[0].node.cell, (0, 0))
+                self.assertTrue(trace.steps[-1].is_goal)
+                self.assertEqual(trace.steps[-1].node.cell, goal)
+                self.assertAlmostEqual(trace.steps[-1].node.g, route.route_cost)
+                self.assertEqual(len(trace.steps) - 1, route.expanded_nodes)
+                for index, step in enumerate(trace.steps):
+                    state = replay_state(trace, index)
+                    # The expanded cell is always the lowest (f, cell) in the open list.
+                    self.assertEqual(state.candidates[0].cell, step.node.cell)
+                    self.assertAlmostEqual(step.node.f, step.node.g + step.node.h)
+                    self.assertNotIn(step.node.cell, state.closed)
 
     def test_planners_reject_unsafe_conditions_and_insufficient_battery(self):
         for planner in self.planners:
