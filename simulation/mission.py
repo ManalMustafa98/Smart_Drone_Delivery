@@ -19,7 +19,7 @@ from environment.grid import Cell, CityGrid
 from environment.obstacles import ObstacleField
 
 SIMULATION_SECONDS_PER_REAL_SECOND = 30.0
-MAX_SAFE_WAIT_SECONDS = 120.0
+MAX_SAFE_WAIT_SECONDS = 900.0
 RETRY_INTERVAL_SECONDS = 5.0
 
 
