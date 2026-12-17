@@ -134,6 +134,18 @@ class MissionSimulationTests(unittest.TestCase):
                 )
                 self.simulator.reset()
 
+    def test_flight_time_does_not_depend_on_the_frame_rate(self):
+        params = MissionParameters()
+        for frames_per_second in (17, 60, 144):
+            with self.subTest(fps=frames_per_second):
+                self.assertTrue(self.simulator.start((0, 3), (15, 13), params)[0])
+                while self.simulator.is_active:
+                    self.simulator.update(1 / frames_per_second, params)
+                planned = self.simulator.planner_comparisons["A* Search"]
+                self.assertAlmostEqual(
+                    self.simulator.elapsed_seconds, planned.duration_seconds, places=4
+                )
+
     def test_changing_weather_waits_safely_then_replans(self):
         clear = MissionParameters()
         self.assertTrue(self.simulator.start((0, 0), (13, 0), clear)[0])
@@ -193,7 +205,7 @@ class MissionSimulationTests(unittest.TestCase):
             birds_enabled=True,
             drones_enabled=True,
         )
-        self.assertTrue(self.simulator.start((3, 0), (10, 1), params)[0])
+        self.assertTrue(self.simulator.start((3, 0), (15, 13), params)[0])
         carried_parcel = False
         for _ in range(500):
             self.simulator.update(0.1, params)

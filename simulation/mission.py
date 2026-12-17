@@ -310,6 +310,9 @@ class MissionSimulator:
 
         remaining = self.edge_cost.duration_seconds - self._edge_elapsed
         moved_seconds = min(delta_seconds, remaining)
+        # Only count the time flown: the rest of a frame that ends on a cell is
+        # not used for movement, so it must not lengthen the flight time.
+        self.elapsed_seconds -= delta_seconds - moved_seconds
         fraction = moved_seconds / self.edge_cost.duration_seconds
         self._edge_elapsed += moved_seconds
         self.edge_progress = min(

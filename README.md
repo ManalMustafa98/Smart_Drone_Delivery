@@ -83,8 +83,8 @@ charts alike. It has three areas:
   reserve, sim time, distance, route cost, replans), a comparison table of
   route cost, distance, battery used, flight time, planning time, search
   effort and replans (planned estimates first, measured values after each
-  flight, best value starred), bar charts of route cost and planning time, and
-  automatically generated key findings.
+  flight, best value starred), bar charts of route cost and flight time, and
+  automatically generated key findings based on flight time.
 
 ### Explain A*
 

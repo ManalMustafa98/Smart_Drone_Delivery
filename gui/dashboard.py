@@ -183,7 +183,7 @@ def _mix(first: tuple[int, int, int], second: tuple[int, int, int], amount: floa
 
 
 def _format_clock(seconds: float) -> str:
-    seconds = max(0, int(seconds))
+    seconds = max(0, int(seconds + 1e-6))  # 335.9999999 is 5:36, not 5:35.
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
@@ -2329,9 +2329,9 @@ class DronePlannerApp:
                 lambda v: f"{v:.1f}",
             )
             self._draw_bar_chart(
-                pygame.Rect(x + chart_width + chart_gap, y, chart_width, chart_height), "Planning time",
-                [(name, data.planning_seconds if data and not data.error else None) for name, data, _ in entries],
-                _format_ms,
+                pygame.Rect(x + chart_width + chart_gap, y, chart_width, chart_height), "Flight time",
+                [(name, data.duration_seconds if data and not data.error else None) for name, data, _ in entries],
+                _format_clock,
             )
 
     def _draw_star(self, center: tuple[int, int], radius: int) -> None:
@@ -2404,7 +2404,7 @@ class DronePlannerApp:
             name, data = next(iter(usable.items()))
             lines = [
                 f"{name} delivered over {data.distance_meters:,.0f} m "
-                f"with route cost {data.route_cost:.2f}.",
+                f"in {_format_clock(data.duration_seconds or 0.0)}.",
             ]
             if data.planning_seconds is not None and data.search_effort is not None:
                 effort = "nodes expanded" if name == "A* Search" else "routes scored"
@@ -2418,31 +2418,34 @@ class DronePlannerApp:
             return lines
 
         lines = []
-        astar = usable.get("A* Search")
-        if astar is not None and astar.route_cost:
-            lines.append(f"A* cost {astar.route_cost:.2f} is the optimal baseline.")
-            for name in ("Genetic Algorithm", "Simulated Annealing"):
-                data = usable.get(name)
-                if data is None:
-                    continue
-                difference = (data.route_cost - astar.route_cost) / astar.route_cost * 100
-                if abs(difference) < 0.05:
-                    lines.append(f"{SHORT_NAMES[name]} matched the optimal route cost.")
-                else:
-                    lines.append(f"{SHORT_NAMES[name]} route cost is {difference:+.1f}% vs A*.")
-        timed = {
-            name: data.planning_seconds for name, data in usable.items()
-            if data.planning_seconds is not None
+        flights = {
+            name: data for name, data in usable.items()
+            if data.duration_seconds is not None
         }
-        if len(timed) >= 2:
-            fastest = min(timed, key=timed.get)
-            slowest = max(timed, key=timed.get)
-            if timed[fastest] > 0:
-                ratio = timed[slowest] / timed[fastest]
-                lines.append(
-                    f"{SHORT_NAMES[fastest]} planned fastest; "
-                    f"{SHORT_NAMES[slowest]} took {ratio:.0f}× longer."
+        if len(flights) >= 2:
+            shortest = min(data.duration_seconds for data in flights.values())
+            # Flights within a second of each other count as equally fast.
+            leaders = [
+                name for name, data in flights.items()
+                if data.duration_seconds - shortest < 1.0
+            ]
+            clock = _format_clock(shortest)
+            if len(leaders) == len(flights):
+                lines.append(f"All flights took the same time ({clock}).")
+            else:
+                names = " and ".join(SHORT_NAMES[name] for name in leaders)
+                lines.append(f"{names} delivered fastest, in {clock}.")
+            for name, data in flights.items():
+                if name in leaders:
+                    continue
+                extra = data.duration_seconds - shortest
+                line = (
+                    f"{SHORT_NAMES[name]} took {_format_clock(extra)} longer "
+                    f"({extra / shortest * 100:+.0f}%)"
                 )
+                if data.replans:
+                    line += f", with {data.replans} replan{'s' if data.replans != 1 else ''}"
+                lines.append(line + ".")
         if failed:
             lines.append(f"No safe route for: {', '.join(failed)}.")
         return lines
