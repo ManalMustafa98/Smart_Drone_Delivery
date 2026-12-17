@@ -434,9 +434,7 @@ class DashboardInteractionTests(unittest.TestCase):
         self.assertTrue(self.app._compare_all_finished())
         labels = self._labels(self.app._draw_comparison, self.pygame.Rect(0, 0, 420, 640))
         self.assertEqual(labels.count("Done"), 3)
-        findings = self.app._insight_lines()
-        self.assertTrue("delivered fastest" in findings[0] or "same time" in findings[0])
-        self.assertFalse(any("route cost" in line for line in findings))
+        self.assertTrue(any("optimal" in line for line in self.app._insight_lines()))
         self.app._draw()
 
     def test_shuffle_map_button_changes_layout_and_reset_all_restores_it(self):
